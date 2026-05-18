@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>QR Table Summary System</title>
+
+<script src="https://cdn.jsdelivr.net/npm/qrcode/build/qrcode.min.js"></script>
+<script src="https://unpkg.com/html5-qrcode"></script>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+
+<style>
+body{font-family:sans-serif;background:#f4f4f4;padding:20px}
+.container{max-width:1000px;margin:auto;background:#fff;padding:20px;border-radius:10px}
+input,select,button{width:100%;padding:10px;margin-top:10px}
+button{background:#007bff;color:#fff;border:none}
+table{width:100%;border-collapse:collapse;margin-top:20px}
+td,th{border:1px solid #ccc;text-align:center;padding:8px}
+#reader{margin-top:10px}
+
+.action-btn{padding:5px 10px;width:auto;margin:2px;font-size:13px}
+.edit-btn{background:orange;color:#fff;border:none}
+.delete-btn{background:red;color:#fff;border:none}
+
+.summary{
+    margin-top:20px;
+    background:#f9f9f9;
+    padding:10px;
+    border-radius:8px;
+    font-weight:bold;
+}
+</style>
+
+</head>
+<body>
+
+<div class="container">
+
+<h2>QR System + สรุปยอดโต๊ะ</h2>
+
+<h3>สร้าง QR</h3>
+<input id="number" placeholder="เลข">
+<input id="name" placeholder="ชื่อ">
+<input id="qty" type="number" placeholder="จำนวน">
+<button onclick="makeQR()">สร้าง QR</button>
+<div id="qrcode"></div>
+
+<hr>
+
+<h3>สแกน</h3>
+
+<select id="tableNo">
+<option>โต๊ะ 1</option>
+<option>โต๊ะ 2</option>
+<option>โต๊ะ 3</option>
+<option>โต๊ะ 4</option>
+<option>โต๊ะ 5</option>
+</select>
+
+<div id="reader"></div>
+
+<div id="show"></div>
+
+<input id="qtyIn" type="number" placeholder="กรอกจำนวน (เพิ่ม/ยืนยัน)">
+<button onclick="save()">บันทึก</button>
+
+<hr>
+
+<h3>ตัวกรองข้อมูล</h3>
+<select id="filterTable" onchange="renderTable()">
+  <option value="all">ทั้งหมด</option>
+  <option>โต๊ะ 1</option>
+  <option>โต๊ะ 2</option>
+  <option>โต๊ะ 3</option>
+  <option>โต๊ะ 4</option>
+  <option>โต๊ะ 5</option>
+</select>
+
+<h3>ข้อมูล</h3>
+
+<table>
+<thead>
+<tr>
+<th>เวลา</th>
+<th>โต๊ะ</th>
+<th>เลข</th>
+<th>ชื่อ</th>
+<th>จำนวน</th>
+<th>จัดการ</th>
+</tr>
+</thead>
+
+<tbody id="tb"></tbody>
+
+<tfoot>
+<tr id="summaryRow">
+<td colspan="6" class="summary">กำลังคำนวณ...</td>
+</tr>
+</tfoot>
+
+</table>
+
+</div>
+
+<script>
+
+//////////////////////////////////////////////////
+// FIREBASE
+//////////////////////////////////////////////////
+
+const firebaseConfig = {
+  apiKey: "AIzaSyCaBh5F2lECTlcNmVVcxP0_GsJX-EOOgP0",
+  authDomain: "nnnn-40a71.firebaseapp.com",
+  databaseURL: "https://nnnn-40a71-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "nnnn-40a71",
+  storageBucket: "nnnn-40a71.firebasestorage.app",
+  messagingSenderId: "279792584881",
+  appId: "1:279792584881:web:d40f4585a434004dbbba90"
+};
+
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+let scanData = null;
+let allData = {};
+
+//////////////////////////////////////////////////
+// CREATE QR
+//////////////////////////////////////////////////
+
+function makeQR(){
+
+let obj = {
+number:document.getElementById("number").value,
+name:document.getElementById("name").value,
+qty:document.getElementById("qty").value
+}
+
+QRCode.toCanvas(JSON.stringify(obj),(err,canvas)=>{
+
+document.getElementById("qrcode").innerHTML="";
+document.getElementById("qrcode").appendChild(canvas);
+
+});
+
+}
+
+//////////////////////////////////////////////////
+// SCAN RESULT
+//////////////////////////////////////////////////
+
+function onScanSuccess(text){
+
+try{
+
+scanData = JSON.parse(text);
+
+document.getElementById("show").innerHTML =
+"เลข: " + scanData.number + "<br>" +
+"ชื่อ: " + scanData.name + "<br>" +
+"จำนวนจาก QR: " + scanData.qty;
+
+}catch(e){}
+
+}
+
+//////////////////////////////////////////////////
+// SAVE
+//////////////////////////////////////////////////
+
+function save(){
+
+if(!scanData){
+alert("ยังไม่ได้สแกน");
+return;
+}
+
+let data = {
+time:new Date().toLocaleString(),
+table:document.getElementById("tableNo").value,
+number:scanData.number,
+name:scanData.name,
+qty:Number(document.getElementById("qtyIn").value || scanData.qty || 0)
+}
+
+db.ref("qrData").push(data);
+
+document.getElementById("qtyIn").value="";
+}
+
+//////////////////////////////////////////////////
+// FIREBASE REALTIME
+//////////////////////////////////////////////////
+
+db.ref("qrData").on("value",snap=>{
+
+allData = snap.val() || {};
+renderTable();
+
+});
+
+//////////////////////////////////////////////////
+// RENDER TABLE
+//////////////////////////////////////////////////
+
+function renderTable(){
+
+let tb=document.getElementById("tb");
+tb.innerHTML="";
+
+let filter = document.getElementById("filterTable").value;
+
+let totalAll = 0;
+
+let tableSum = {
+"โต๊ะ 1":0,
+"โต๊ะ 2":0,
+"โต๊ะ 3":0,
+"โต๊ะ 4":0,
+"โต๊ะ 5":0
+};
+
+for(let id in allData){
+
+let v = allData[id];
+
+if(filter !== "all" && v.table !== filter) continue;
+
+tb.innerHTML += `
+<tr>
+<td>${v.time}</td>
+<td>${v.table}</td>
+<td>${v.number}</td>
+<td>${v.name}</td>
+<td>${v.qty}</td>
+<td>
+<button class="action-btn edit-btn" onclick="editItem('${id}',${v.qty})">แก้ไข</button>
+<button class="action-btn delete-btn" onclick="deleteItem('${id}')">ลบ</button>
+</td>
+</tr>
+`;
+
+totalAll += Number(v.qty);
+
+if(tableSum[v.table] !== undefined){
+tableSum[v.table] += Number(v.qty);
+}
+
+}
+
+document.getElementById("summaryRow").innerHTML = `
+<td colspan="6">
+
+${
+filter === "all"
+? `โต๊ะ1: ${tableSum["โต๊ะ 1"]} |
+   โต๊ะ2: ${tableSum["โต๊ะ 2"]} |
+   โต๊ะ3: ${tableSum["โต๊ะ 3"]} |
+   โต๊ะ4: ${tableSum["โต๊ะ 4"]} |
+   โต๊ะ5: ${tableSum["โต๊ะ 5"]}`
+: `<b>${filter} รวม: ${tableSum[filter]}</b>`
+}
+
+&nbsp;&nbsp;&nbsp; | &nbsp;&nbsp;&nbsp;
+<b>รวมทั้งหมด: ${totalAll}</b>
+
+</td>
+`;
+
+}
+
+//////////////////////////////////////////////////
+// EDIT
+//////////////////////////////////////////////////
+
+function editItem(id, oldQty){
+
+let newQty = prompt("แก้ไขจำนวน", oldQty);
+
+if(newQty !== null){
+db.ref("qrData/"+id).update({
+qty:Number(newQty)
+});
+}
+
+}
+
+//////////////////////////////////////////////////
+// DELETE
+//////////////////////////////////////////////////
+
+function deleteItem(id){
+
+if(confirm("ต้องการลบรายการนี้?")){
+db.ref("qrData/"+id).remove();
+}
+
+}
+
+//////////////////////////////////////////////////
+// QR SCANNER
+//////////////////////////////////////////////////
+
+const scanner = new Html5QrcodeScanner("reader",{fps:10,qrbox:200});
+scanner.render(onScanSuccess);
+
+</script>
+
+</body>
+</html> 
